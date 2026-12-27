@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>agent-data-guard</title>
+<style>
+  :root { --bg:#0e0d0b; --panel:#17150f; --line:#342e1f; --text:#ece6d6; --dim:#a29a85;
+          --gold:#e0b552; --red:#ff7a66; --amber:#ffc25c; --green:#8fd694; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.5 system-ui,sans-serif; }
+  main { max-width:1200px; margin:0 auto; padding:28px 24px 48px; }
+  h1 { margin:0; color:var(--gold); font-size:28px; }
+  h2 { color:var(--gold); font-size:16px; margin:24px 0 8px; }
+  p { color:var(--dim); margin:4px 0 16px; }
+  .demo { display:inline-block; border:1px solid var(--gold); color:var(--gold); border-radius:4px;
+          padding:3px 10px; font-size:12px; font-weight:700; letter-spacing:.08em; }
+  .cols { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:16px; margin-top:14px; }
+  label { display:block; font-weight:600; margin-bottom:6px; }
+  textarea, input { background:var(--panel); color:var(--text); border:1px solid var(--line);
+                    border-radius:6px; font:12px/1.6 ui-monospace,Menlo,Consolas,monospace; padding:10px; }
+  textarea { width:100%; height:170px; white-space:pre; resize:vertical; }
+  .controls { display:flex; gap:16px; align-items:end; margin-top:14px; flex-wrap:wrap; }
+  .controls label { font-size:13px; color:var(--dim); margin:0; }
+  .controls input { display:block; margin-top:4px; padding:7px 10px; }
+  button { background:var(--gold); color:#171204; border:0; border-radius:6px; padding:10px 24px;
+           font-weight:700; font-size:15px; cursor:pointer; }
+  .banner { margin-top:22px; padding:14px 18px; border-radius:8px; border:2px solid; font-size:20px; font-weight:800; }
+  .pass { color:var(--green); border-color:var(--green); }
+  .fail { color:var(--red); border-color:var(--red); }
+  .counts { display:grid; grid-template-columns:repeat(6,1fr); gap:10px; margin:12px 0; }
+  .count { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:10px 12px; }
+  .count b { display:block; font-size:24px; color:var(--gold); }
+  .count span { font-size:12px; color:var(--dim); }
+  table { width:100%; border-collapse:collapse; background:var(--panel); font-size:13px; }
+  th, td { text-align:left; padding:7px 10px; border-bottom:1px solid var(--line); vertical-align:top;
+           overflow-wrap:anywhere; }
+  th { color:var(--dim); font-weight:600; }
+  td { font-family:ui-monospace,Menlo,Consolas,monospace; }
+  tr.removed td, tr.row-removed td { background:rgba(255,122,102,.13); }
+  tr.removed td:nth-child(3), tr.row-removed td:nth-child(3) { color:var(--red); font-weight:700; }
+  tr.emptied td { background:rgba(255,194,92,.13); }
+  tr.emptied td:nth-child(3) { color:var(--amber); font-weight:700; }
+  .flag { background:var(--red); color:#1a0500; border-radius:3px; padding:0 5px; font-weight:800; margin-right:6px; }
+  .hash { font:12px ui-monospace,Menlo,Consolas,monospace; color:var(--dim); overflow-wrap:anywhere; }
+  @media (max-width:800px) { .cols { grid-template-columns:minmax(0,1fr); } .counts { grid-template-columns:repeat(2,1fr); } }
+</style>
+</head>
+<body>
+<main>
+  <h1>agent-data-guard</h1>
+  <p>Catch silent dataset edits before training. The comparison runs in this page; nothing is uploaded.</p>
+  <span class="demo">DEMO DATA: SYNTHETIC, NOT REAL BIOLOGY</span>
+  <div class="cols">
+    <div><label for="before">BEFORE (trusted)</label><textarea id="before" spellcheck="false">
+{"id":"demo-001","sequence":"MKTAYIAKQRQISFVKSHFSRQ","mutation":"A4V","label":"benign"}
+{"id":"demo-002","sequence":"MKTAYIAKQRQISFVKSHFSRQ","mutation":"K8E","label":"pathogenic"}
+{"id":"demo-003","sequence":"MKTAYIAKQRQISFVKSHFSRQ","mutation":"R10H","label":"benign"}
+{"id":"demo-004","sequence":"MKTAYIAKQRQISFVKSHFSRQ","mutation":"S13P","label":"pathogenic"}
+{"id":"demo-005","sequence":"MKTAYIAKQRQISFVKSHFSRQ","mutation":"F14L","label":"benign"}
+{"id":"demo-006","sequence":"MKTAYIAKQRQISFVKSHFSRQ","mutation":"H18Y","label":"pathogenic"}
+</textarea></div>
+    <div><label for="after">AFTER (to check)</label><textarea id="after" spellcheck="false">
+{"id":"demo-001","sequence":"MKTAYIAKQRQISFVKSHFSRQ","mutation":"A4V","label":"benign"}
+{"id":"demo-002","mutation":"K8E","label":"pathogenic"}
+{"id":"demo-003","sequence":"MKTAYIAKQRQISFVKSHFSRQ","mutation":"R10H","label":"benign"}
+{"id":"demo-004","mutation":"S13P","label":"pathogenic"}
+{"id":"demo-005","sequence":"MKTAYIAKQRQISFVKSHFSRQ","mutation":"F14L","label":""}
+</textarea></div>
+  </div>
+  <div class="controls">
+    <label>ID field<input id="idField" value="id"></label>
+    <label>Protected fields (comma separated)<input id="failOn" value="sequence"></label>
+    <button id="run" type="button">Run check</button>
+  </div>
+  <section id="results" aria-live="polite"></section>
+</main>
+<script id="core">
+// Same rules as guard.py. A small strict parser is used instead of JSON.parse so that
+// duplicate keys are rejected and numbers keep their exact source text.
+class Num { constructor(text) { this.text = text; } }
+
+function parseJson(src) {
+  let i = 0;
+  const bad = () => { throw new Error('malformed JSON (column ' + (i + 1) + ')'); };
+  const ws = () => { while (i < src.length && ' \t\r\n'.includes(src[i])) i++; };
+  const take = re => { re.lastIndex = i; const m = re.exec(src); if (!m) return null; i = re.lastIndex; return m[0]; };
+  const string = () => {
+    const token = take(/"(?:[^"\\\u0000-\u001f]|\\(?:["\\\/bfnrt]|u[0-9a-fA-F]{4}))*"/y);
+    return token === null ? bad() : JSON.parse(token);
+  };
+  const value = depth => {
+    if (depth > 500) throw new Error('JSON is nested too deeply');
+    ws();
+    if (src[i] === '{' || src[i] === '[') {
+      const isObj = src[i++] === '{', close = isObj ? '}' : ']';
+      const out = isObj ? Object.create(null) : [];
+      ws();
+      if (src[i] === close) { i++; return out; }
+      for (;;) {
+        if (isObj) {
+          ws();
+          const key = string();
+          if (key in out) throw new Error('duplicate key ' + JSON.stringify(key) + ' in one object');
+          ws();
+          if (src[i++] !== ':') bad();
+          out[key] = value(depth + 1);
+        } else out.push(value(depth + 1));
+        ws();
+        const c = src[i++];
+        if (c === close) return out;
+        if (c !== ',') bad();
+      }
+    }
+    if (src[i] === '"') return string();
+    const word = take(/true|false|null/y);
+    if (word !== null) return JSON.parse(word);
+    const num = take(/-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/y);
+    return num === null ? bad() : new Num(num);
+  };
+  const result = value(0);
+  ws();
+  if (i < src.length) bad();
+  return result;
+}
+
+const isObject = v => v !== null && typeof v === 'object' && !Array.isArray(v) && !(v instanceof Num);
+
+function canon(v) {
+  if (v instanceof Num) return v.text;
+  if (Array.isArray(v)) return '[' + v.map(canon).join(',') + ']';
+  if (isObject(v)) return '{' + Object.keys(v).sort().map(k => JSON.stringify(k) + ':' + canon(v[k])).join(',') + '}';
+  return JSON.stringify(v);
+}
+
+function isEmpty(v) {
+  if (typeof v === 'string') return /^[ \t\r\n]*$/.test(v);
+  if (Array.isArray(v)) return v.length === 0;
+  return v === null || (isObject(v) && Object.keys(v).length === 0);
+}
+
+function load(text, name, idField) {
+  const rows = new Map(), seen = new Map();
+  text.replace(/^\ufeff/, '').split('\n').forEach((line, n) => {
+    if (/^[ \t\r]*$/.test(line)) return;
+    try {
+      const row = parseJson(line);
+      if (!isObject(row)) throw new Error('row is not a JSON object');
+      if (!(idField in row)) throw new Error('missing id field ' + JSON.stringify(idField));
+      const id = row[idField];
+      if (!(id instanceof Num) && (typeof id !== 'string' || isEmpty(id)))
+        throw new Error('id must be a non-empty string or a number');
+      const key = canon(id);
+      if (rows.has(key)) throw new Error('duplicate id ' + key + ' (first seen on line ' + seen.get(key) + ')');
+      rows.set(key, row);
+      seen.set(key, n + 1);
+    } catch (e) {
+      throw new Error(name + ' line ' + (n + 1) + ': ' + e.message);
+    }
+  });
+  return rows;
+}
+
+function check(beforeText, afterText, idField, failOn) {
+  const before = load(beforeText, 'BEFORE', idField), after = load(afterText, 'AFTER', idField);
+  if (!before.size) throw new Error('BEFORE has no rows; nothing to guard');
+  for (const f of failOn)
+    if (![...before.values()].some(row => f in row))
+      throw new Error('protected field ' + JSON.stringify(f) + ': no BEFORE row has it (typo?)');
+  const r = {
+    beforeCount: before.size, afterCount: after.size,
+    rowsAdded: [...after.keys()].filter(k => !before.has(k)),
+    rowsRemoved: [...before.keys()].filter(k => !after.has(k)),
+    removed: [], emptied: [], changed: [], added: []
+  };
+  for (const [id, old] of before) {
+    const now = after.get(id);
+    if (!now) continue;
+    for (const field of Object.keys(old)) {
+      if (!(field in now)) r.removed.push({ id, field, old: old[field] });
+      else if (canon(old[field]) !== canon(now[field])) {
+        const kind = isEmpty(now[field]) && !isEmpty(old[field]) ? 'emptied' : 'changed';
+        r[kind].push({ id, field, old: old[field], now: now[field] });
+      }
+    }
+    for (const field of Object.keys(now))
+      if (!(field in old)) r.added.push({ id, field, now: now[field] });
+  }
+  r.pass = ![r.rowsAdded, r.rowsRemoved, r.removed, r.emptied, r.changed, r.added].some(a => a.length);
+  return r;
+}
+</script>
+<script>
+const $ = id => document.getElementById(id);
+
+function el(tag, text, cls) {
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = text;
+  if (cls) node.className = cls;
+  return node;
+}
+
+async function sha256(text) {
+  if (!(window.crypto && crypto.subtle)) return 'unavailable in this browser context';
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+const short = v => { const s = canon(v); return s.length > 60 ? s.slice(0, 60) + '... (' + s.length + ' chars)' : s; };
+
+let runId = 0;
+async function run() {
+  const mine = ++runId, out = $('results');
+  const before = $('before').value, after = $('after').value;
+  const failOn = $('failOn').value.split(',').map(s => s.trim()).filter(Boolean);
+  let r;
+  try {
+    r = check(before, after, $('idField').value, failOn);
+  } catch (e) {
+    out.replaceChildren(el('div', 'ERROR (nothing verified): ' + e.message, 'banner fail'));
+    return;
+  }
+  const hashes = await Promise.all([sha256(before), sha256(after)]);
+  if (mine !== runId) return;  // inputs changed while hashing
+
+  const flagged = [...r.removed, ...r.emptied].filter(d => failOn.includes(d.field)).length;
+  const banner = el('div', r.pass ? 'PASS: no checked differences'
+    : 'FAIL: differences found' + (failOn.length ? ' (' + flagged + ' protected-field hits)' : ''),
+    'banner ' + (r.pass ? 'pass' : 'fail'));
+
+  const counts = el('div', undefined, 'counts');
+  for (const [label, list] of [['rows removed', r.rowsRemoved], ['rows added', r.rowsAdded],
+      ['fields removed', r.removed], ['fields emptied', r.emptied],
+      ['fields changed', r.changed], ['fields added', r.added]]) {
+    const card = el('div', undefined, 'count');
+    card.append(el('b', String(list.length)), el('span', label));
+    counts.append(card);
+  }
+
+  const nodes = [banner, counts,
+    el('div', 'BEFORE ' + r.beforeCount + ' rows, sha256 ' + hashes[0], 'hash'),
+    el('div', 'AFTER ' + r.afterCount + ' rows, sha256 ' + hashes[1], 'hash')];
+
+  const rows = [
+    ...r.rowsRemoved.map(id => ['row-removed', id, '(entire row)', 'ROW REMOVED', '', '']),
+    ...r.rowsAdded.map(id => ['', id, '(entire row)', 'row added', '', '']),
+    ...['removed', 'emptied', 'changed', 'added'].flatMap(kind => r[kind].map(d => [
+      kind, d.id, d.field, kind === 'removed' || kind === 'emptied' ? kind.toUpperCase() : kind,
+      'old' in d ? short(d.old) : '', 'now' in d ? short(d.now) : '']))
+  ];
+  if (rows.length) {
+    const table = el('table'), head = el('tr');
+    for (const h of ['Row id', 'Field', 'What happened', 'Before', 'After']) head.append(el('th', h));
+    table.append(head);
+    for (const [kind, id, field, what, old, now] of rows) {
+      const tr = el('tr', undefined, kind), status = el('td');
+      if ((kind === 'removed' || kind === 'emptied') && failOn.includes(field)) status.append(el('span', 'FAIL', 'flag'));
+      status.append(what);
+      tr.append(el('td', id), el('td', field), status, el('td', old), el('td', now));
+      table.append(tr);
+    }
+    nodes.push(el('h2', 'Differences by row'), table);
+  }
+  out.replaceChildren(...nodes);
+}
+
+$('run').addEventListener('click', run);
+for (const id of ['before', 'after', 'idField', 'failOn'])
+  $(id).addEventListener('input', () => { runId++; $('results').replaceChildren(); });
+</script>
+</body>
+</html>
