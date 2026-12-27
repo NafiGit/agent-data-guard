@@ -1,0 +1,6 @@
+{"id":"demo-001","sequence":"MKTAYIAKQRQISFVKSHFSRQ","mutation":"A4V","label":"benign"}
+{"id":"demo-002","sequence":"MKTAYIAKQRQISFVKSHFSRQ","mutation":"K8E","label":"pathogenic"}
+{"id":"demo-003","sequence":"MKTAYIAKQRQISFVKSHFSRQ","mutation":"R10H","label":"benign"}
+{"id":"demo-004","sequence":"MKTAYIAKQRQISFVKSHFSRQ","mutation":"S13P","label":"pathogenic"}
+{"id":"demo-005","sequence":"MKTAYIAKQRQISFVKSHFSRQ","mutation":"F14L","label":"benign"}
+{"id":"demo-006","sequence":"MKTAYIAKQRQISFVKSHFSRQ","mutation":"H18Y","label":"pathogenic"}
